@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>سيستم إدارة الشحن والمندوبين</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --primary: #1e3a8a;
+      --accent: #0f766e;
+      --warn: #b45309;
+      --danger: #b91c1c;
+      --text: #111827;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; font-family: Tahoma, Arial, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      background: var(--primary); color: #fff; padding: 14px 20px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .tabs button {
+      background: rgba(255,255,255,0.15); color: #fff; border: none;
+      padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: bold;
+    }
+    .tabs button.active { background: #fff; color: var(--primary); }
+    .container { max-width: 1250px; margin: 18px auto; padding: 0 14px; }
+    .grid-stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .stat {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    }
+    .stat small { color: #6b7280; display: block; margin-bottom: 6px; }
+    .stat strong { font-size: 20px; color: var(--primary); }
+    .panel {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px; margin-bottom: 16px;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    input, select, button {
+      padding: 8px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px;
+    }
+    button.btn-primary { background: var(--primary); color: #fff; border: none; cursor: pointer; }
+    button.btn-export { background: var(--accent); color: #fff; border: none; cursor: pointer; }
+    button.btn-gps { background: #2563eb; color: #fff; border: none; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border: 1px solid var(--border); padding: 8px; text-align: right; }
+    th { background: #f8fafc; }
+    .badge { padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; display: inline-block; }
+    .st-delivered { background: #dcfce7; color: #166534; }
+    .st-postponed { background: #fef3c7; color: #92400e; }
+    .st-returned { background: #fee2e2; color: #991b1b; }
+    .hidden { display: none; }
+    .table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>نظام متابعة الشحن والمندوبين</strong></div>
+    <div class="tabs">
+      <button id="tabAdmin" class="active" onclick="switchView('admin')">لوحة المدير</button>
+      <button id="tabCourier" onclick="switchView('courier')">شاشة المندوب</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="grid-stats">
+      <div class="stat"><small>إجمالي الشحنات</small><strong id="sTotal">0</strong></div>
+      <div class="stat"><small>تم التوصيل</small><strong id="sDelivered">0</strong></div>
+      <div class="stat"><small>مؤجل</small><strong id="sPostponed">0</strong></div>
+      <div class="stat"><small>مرتجع</small><strong id="sReturned">0</strong></div>
+      <div class="stat"><small>إجمالي المحصّل</small><strong id="sCollected">0</strong></div>
+      <div class="stat"><small>إجمالي العمولات</small><strong id="sCommissions">0</strong></div>
+    </div>
+
+    <!-- واجهة المدير -->
+    <section id="adminView" class="panel">
+      <h3>إدارة الشحنات وملفات الإكسيل</h3>
+      <div class="controls">
+        <label>رفع شيت إكسيل:
+          <input type="file" id="excelInput" accept=".xlsx,.xls,.csv" />
+        </label>
+        <label>العمولة الثابتة للشحنة:
+          <input type="number" id="fixedCommission" value="15" min="0" step="1" style="width:90px" onchange="renderAll()" />
+        </label>
+        <select id="filterCompany" onchange="renderAll()">
+          <option value="">كل الشركات / المكاتب</option>
+        </select>
+        <select id="filterProduct" onchange="renderAll()">
+          <option value="">كل المنتجات</option>
+        </select>
+        <button class="btn-export" onclick="exportExcel()">تصدير تقرير إكسيل</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>العميل</th>
+              <th>التليفون</th>
+              <th>العنوان</th>
+              <th>المنطقة</th>
+              <th>المبلغ</th>
+              <th>المنتج</th>
+              <th>المكتب / الراسل</th>
+              <th>المندوب</th>
+              <th>الحالة</th>
+              <th>العمولة</th>
+              <th>موقع GPS</th>
+            </tr>
+          </thead>
+          <tbody id="adminTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- واجهة المندوب -->
+    <section id="courierView" class="panel hidden">
+      <h3>شاشة متابعة المندوب وتحديث الحالات</h3>
+      <div class="controls">
+        <select id="activeCourierSelect" onchange="renderAll()">
+          <option value="مندوب 1">مندوب 1</option>
+          <option value="مندوب 2">مندوب 2</option>
+          <option value="مندوب 3">مندوب 3</option>
+          <option value="مندوب 4">مندوب 4</option>
+          <option value="مندوب 5">مندوب 5</option>
+          <option value="مندوب 6">مندوب 6</option>
+        </select>
+        <button class="btn-gps" onclick="updateCourierGPS()">تحديث موقعي الحالي (GPS)</button>
+        <span id="gpsStatus">لم يتم تحديد الموقع بعد</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>العميل</th>
+              <th>التليفون</th>
+              <th>العنوان</th>
+              <th>المنطقة</th>
+              <th>المبلغ</th>
+              <th>المنتج</th>
+              <th>المكتب / الراسل</th>
+              <th>الحالة الحالية</th>
+              <th>تحديث الحالة</th>
+            </tr>
+          </thead>
+          <tbody id="courierTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const COURIERS = ["مندوب 1", "مندوب 2", "مندوب 3", "مندوب 4", "مندوب 5", "مندوب 6"];
+    let orders = JSON.parse(localStorage.getItem("shipments_data_v1") || "[]");
+    let latestGPS = JSON.parse(localStorage.getItem("courier_gps_v1") || "{}");
+
+    function saveData() {
+      localStorage.setItem("shipments_data_v1", JSON.stringify(orders));
+      localStorage.setItem("courier_gps_v1", JSON.stringify(latestGPS));
+    }
+
+    function switchView(view) {
+      document.getElementById("adminView").classList.toggle("hidden", view !== "admin");
+      document.getElementById("courierView").classList.toggle("hidden", view !== "courier");
+      document.getElementById("tabAdmin").classList.toggle("active", view === "admin");
+      document.getElementById("tabCourier").classList.toggle("active", view === "courier");
+      renderAll();
+    }
+
+    document.getElementById("excelInput").addEventListener("change", function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        const data = new Uint8Array(evt.target.result);
+        const workbook = XLSX.read(data, { type: "array" });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(firstSheet);
+
+        const imported = rows.map((r, idx) => ({
+          id: Date.now() + "_" + idx,
+          customer: r["اسم العميل"] || r["العميل"] || "",
+          phone: r["رقم التليفون"] || r["التليفون"] || "",
+          address: r["العنوان"] || "",
+          area: r["المنطقة"] || "",
+          amount: Number(r["المبلغ المطلوب تحصيله"] || r["المبلغ"] || 0),
+          product: r["اسم المنتج"] || r["المنتج"] || "غير محدد",
+          company: r["اسم المكتب او الراسل"] || r["اسم المكتب أو الراسل"] || r["الراسل"] || "غير محدد",
+          courier: COURIERS[idx % COURIERS.length],
+          status: "مؤجل",
+          gps: ""
+        }));
+
+        orders = orders.concat(imported);
+        saveData();
+        populateFilters();
+        renderAll();
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    function populateFilters() {
+      const companies = [...new Set(orders.map(o => o.company).filter(Boolean))];
+      const products = [...new Set(orders.map(o => o.product).filter(Boolean))];
+
+      const cSel = document.getElementById("filterCompany");
+      const pSel = document.getElementById("filterProduct");
+      const curC = cSel.value;
+      const curP = pSel.value;
+
+      cSel.innerHTML = '<option value="">كل الشركات / المكاتب</option>' +
+        companies.map(c => `<option value="${c}">${c}</option>`).join("");
+      pSel.innerHTML = '<option value="">كل المنتجات</option>' +
+        products.map(p => `<option value="${p}">${p}</option>`).join("");
+
+      cSel.value = curC;
+      pSel.value = curP;
+    }
+
+    function setCourier(id, courierName) {
+      const item = orders.find(o => o.id === id);
+      if (item) {
+        item.courier = courierName;
+        saveData();
+        renderAll();
+      }
+    }
+
+    function setStatus(id, newStatus) {
+      const item = orders.find(o => o.id === id);
+      if (!item) return;
+      item.status = newStatus;
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(pos => {
+          const coords = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+          item.gps = coords;
+          latestGPS[item.courier] = coords;
+          saveData();
+          renderAll();
+        }, () => {
+          saveData();
+          renderAll();
+        });
+      } else {
+        saveData();
+        renderAll();
+      }
+    }
+
+    function updateCourierGPS() {
+      const courier = document.getElementById("activeCourierSelect").value;
+      const statusEl = document.getElementById("gpsStatus");
+      if (!navigator.geolocation) {
+        statusEl.textContent = "المتصفح لا يدعم تحديد الموقع";
+        return;
+      }
+      statusEl.textContent = "جاري تحديد الموقع...";
+      navigator.geolocation.getCurrentPosition(pos => {
+        const coords = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+        latestGPS[courier] = coords;
+        orders.forEach(o => { if (o.courier === courier) o.gps = coords; });
+        saveData();
+        statusEl.textContent = `تم تحديث موقع ${courier}: ${coords}`;
+        renderAll();
+      }, () => {
+        statusEl.textContent = "تعذر الوصول للموقع - تأكد من تفعيل GPS ومنح الإذن في كروم";
+      });
+    }
+
+    function getStatusBadge(status) {
+      if (status === "تم التوصيل") return '<span class="badge st-delivered">تم التوصيل</span>';
+      if (status === "مرتجع") return '<span class="badge st-returned">مرتجع</span>';
+      return '<span class="badge st-postponed">مؤجل</span>';
+    }
+
+    function renderAll() {
+      const comm = Number(document.getElementById("fixedCommission").value || 0);
+      const fComp = document.getElementById("filterCompany").value;
+      const fProd = document.getElementById("filterProduct").value;
+
+      const filtered = orders.filter(o =>
+        (!fComp || o.company === fComp) &&
+        (!fProd || o.product === fProd)
+      );
+
+      const deliveredList = filtered.filter(o => o.status === "تم التوصيل");
+      const postponedList = filtered.filter(o => o.status === "مؤجل");
+      const returnedList = filtered.filter(o => o.status === "مرتجع");
+      const collected = deliveredList.reduce((sum, o) => sum + Number(o.amount || 0), 0);
+      const totalComm = deliveredList.length * comm;
+
+      document.getElementById("sTotal").textContent = filtered.length;
+      document.getElementById("sDelivered").textContent = deliveredList.length;
+      document.getElementById("sPostponed").textContent = postponedList.length;
+      document.getElementById("sReturned").textContent = returnedList.length;
+      document.getElementById("sCollected").textContent = collected.toLocaleString();
+      document.getElementById("sCommissions").textContent = totalComm.toLocaleString();
+
+      const adminBody = document.getElementById("adminTableBody");
+      adminBody.innerHTML = filtered.map((o, i) => {
+        const rowComm = o.status === "تم التوصيل" ? comm : 0;
+        const mapLink = o.gps
+          ? `<a href="https://maps.google.com/?q=${encodeURIComponent(o.gps)}" target="_blank">${o.gps}</a>`
+          : (latestGPS[o.courier] ? `<a href="https://maps.google.com/?q=${encodeURIComponent(latestGPS[o.courier])}" target="_blank">${latestGPS[o.courier]}</a>` : "-");
+
+        const courierOpts = COURIERS.map(c =>
+          `<option value="${c}" ${o.courier === c ? "selected" : ""}>${c}</option>`
+        ).join("");
+
+        return `
+          <tr>
+            <td>${i + 1}</td>
+            <td>${o.customer}</td>
+            <td>${o.phone}</td>
+            <td>${o.address}</td>
+            <td>${o.area}</td>
+            <td>${o.amount}</td>
+            <td>${o.product}</td>
+            <td>${o.company}</td>
+            <td><select onchange="setCourier('${o.id}', this.value)">${courierOpts}</select></td>
+            <td>${getStatusBadge(o.status)}</td>
+            <td>${rowComm}</td>
+            <td>${mapLink}</td>
+          </tr>
+        `;
+      }).join("");
+
+      const activeCourier = document.getElementById("activeCourierSelect").value;
+      const courierOrders = orders.filter(o => o.courier === activeCourier);
+      const courierBody = document.getElementById("courierTableBody");
+
+      courierBody.innerHTML = courierOrders.map((o, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${o.customer}</td>
+          <td>${o.phone}</td>
+          <td>${o.address}</td>
+          <td>${o.area}</td>
+          <td>${o.amount}</td>
+          <td>${o.product}</td>
+          <td>${o.company}</td>
+          <td>${getStatusBadge(o.status)}</td>
+          <td>
+            <button onclick="setStatus('${o.id}', 'تم التوصيل')">تم التوصيل</button>
+            <button onclick="setStatus('${o.id}', 'مؤجل')">مؤجل</button>
+            <button onclick="setStatus('${o.id}', 'مرتجع')">مرتجع</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function exportExcel() {
+      const comm = Number(document.getElementById("fixedCommission").value || 0);
+      const fComp = document.getElementById("filterCompany").value;
+      const fProd = document.getElementById("filterProduct").value;
+
+      const rows = orders
+        .filter(o => (!fComp || o.company === fComp) && (!fProd || o.product === fProd))
+        .map((o, idx) => ({
+          "م": idx + 1,
+          "اسم العميل": o.customer,
+          "رقم التليفون": o.phone,
+          "العنوان": o.address,
+          "المنطقة": o.area,
+          "المبلغ المطلوب تحصيله": o.amount,
+          "اسم المنتج": o.product,
+          "اسم المكتب او الراسل": o.company,
+          "المندوب": o.courier,
+          "الحالة": o.status,
+          "العمولة": o.status === "تم التوصيل" ? comm : 0,
+          "إحداثيات GPS": o.gps || latestGPS[o.courier] || ""
+        }));
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "تقرير الشحن");
+      XLSX.writeFile(wb, `تقرير_الشحن_${new Date().toISOString().slice(0,10)}.xlsx`);
+    }
+
+    populateFilters();
+    renderAll();
+  </script>
+</body>
+</html>
